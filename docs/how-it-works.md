@@ -1,80 +1,91 @@
 # How it works
 
-The whole project is one idea: **read some text, guess the next character, correct yourself, repeat.** Nobody tells the
-model what a goal, a team or a score is.
+The whole project is one idea: **read some text, guess the next word, correct yourself, repeat.**
 
-    matches.txt  ->  numbers  ->  guess the next character  ->  measure the mistake  ->  adjust  ->  repeat 5,000 times
+    matches.txt  ->  numbers  ->  guess the next word  ->  measure the mistake  ->  adjust  ->  repeat 5,000 times
 
 ## 1. The text ([matches.txt](../data/matches.txt))
 
-1,900 real matches, written like this:
+1,900 real matches, each with its line-ups and events:
 
-    Premier League 2021/22 | Chelsea v Arsenal
-    13' GOAL! Nketiah opens the scoring for Arsenal. 0-1
-    17' GOAL! Werner makes it all square for Chelsea. 1-1
+    Premier League 2025/26 | Arsenal v Spurs
+    Arsenal: Raya, Timber, Saliba, Hincapié, Calafiori, Zubimendi, Rice, Saka, Eze, Trossard, Merino
+    Spurs: Vicario, Danso, Romero, van de Ven, Spence, João Palhinha, Bentancur, Udogie, Kudus, Odobert, Richarlison
+    3' Arsenal shot saved: Rice
+    36' GOAL! Arsenal [1]-0 Spurs. Arsenal go ahead through Trossard, set up by Merino
 
-We hide 190 of them. The model never trains on those, so they show whether it learned or only memorised.
+190 of them are hidden from the model, to test whether it learned or only memorised.
 
-## 2. Characters become numbers ([text.py](../model/text.py))
+## 2. Words become numbers ([text.py](../model/text.py))
 
-A model can only do maths, so each of the 101 different characters gets a number:
+A model can only do maths, so each of the 1,473 different words and signs gets a number: ` Arsenal` is 86, ` Saka` is 1021.
 
-    S a k a  ->  41 49 59 49
+## 3. The exercise
 
-## 3. The exercise ([text.py](../model/text.py))
-
-The answer to every question is already in the text, one character ahead. One word gives several exercises:
-
-    S    ->  a
-    Sa   ->  k
-    Sak  ->  a
-
-In our text `Sak` is followed by `a` 305 times (Saka) and by `y` 9 times. So a good answer is not "always a" but
-"almost surely a, sometimes y". That is what the model gives: a probability for every possible next character.
+The answer is already in the text, one word ahead. After `Gabriel` comes `Martinelli` 379 times, `Jesus` 290 times and
+`Magalhães` 255 times. So the model does not learn one answer, it learns how likely every word is.
 
 ## 4. The model ([gpt.py](../model/gpt.py))
 
-2.1 million numbers, random at the start. Text passes through them in this order:
+2 million numbers, random at the start:
 
-| Part | Question it answers | Numbers |
+| Part | What it does | Numbers |
 |---|---|---|
-| Character | Which character is this? | 19,392 |
-| Position | Where in the match is it? | 294,912 |
-| 4 layers | What do the earlier characters tell me? | 1,779,456 |
-| Scores | So which character comes next? | 19,877 |
+| Word table | Holds 192 numbers for each word | 282,816 |
+| 4 layers | Work out what the earlier words mean for the next one | 1,779,456 |
+| Final step | Compares the result with the word table to score every next word | 1,857 |
 
 Each layer does two things:
 
-- **Attention: look back.** To write the score after a goal, the model must find the last score and who just scored. Each
-  character asks a question (query), every earlier character offers a label (key) and some content (value). Where question
-  and label fit, the content is collected. It can only look back, never ahead, or it would see the answer.
-- **Think:** each character works on what it just collected.
-
-Six attention heads look back at the same time, so each is free to look for something different.
+- **Attention: look back.** To write a score, the model must find the last score. Each word asks a question (query), every
+  earlier word offers a label (key) and some content (value). Where question and label fit, the content is collected.
+- **Think:** each word works on what it just collected.
 
 ## 5. Learning ([train.py](../model/train.py))
 
 One step, repeated 5,000 times:
 
-1. Take 8 matches and guess every next character.
-2. Measure the mistake as one number, the **loss**. A blind guess among 101 characters scores 4.6. Lower is better.
-3. Work out, for each of the 2.1 million numbers, which way to nudge it to make the loss smaller.
-4. Nudge them all a tiny bit.
+1. Take 8 real matches and 8 practice matches, and guess every next word.
+2. Measure the mistake as one number, the **loss**. A blind guess scores 7.3, the finished model about 0.8 on hidden
+   matches.
+3. Nudge each of the 2 million numbers a tiny bit in the direction that makes the loss smaller.
 
-Every 100 steps we also measure the loss on the hidden matches. If the training loss keeps falling while the hidden one
-rises, the model has started to memorise. We keep the version that did best on the hidden matches.
+## 6. Practice matches ([practice.py](../model/practice.py))
 
-## 6. Writing a match ([generate.py](../model/generate.py))
+A practice match is a real match with random teams and players swapped in:
 
-We give it the first line and let it continue:
+    Practice match | Arsenal v Chelsea
+    10' GOAL! Arsenal [1]-0 Chelsea. Arsenal go ahead through Cork
 
-1. It gives every character a probability.
-2. We pick one by weighted chance, so the same fixture gives a new match each time.
-3. The character is added to the text, and it guesses again, until it writes the end mark.
+Remembering is useless here, because the names change every time. Real matches teach who plays for whom, practice matches
+teach the rules. The random line-ups are not graded, as there is nothing to learn from guessing them.
 
-There is no separate score calculation and no rule book. If the final score fits the goals, it learned to do that.
+## 7. Writing a match ([generate.py](../model/generate.py))
 
-## What it is not
+We give it the first line. It gives every word a probability, we pick one by weighted chance, add it to the text and ask
+again, until it writes the end mark. That is why the same fixture gives a new match each time.
 
-- Not a prediction. It writes what matches look like, it does not know who will win.
-- Not ChatGPT. The basic idea is the same, but it is far smaller and only ever read football highlights.
+There is no score counter and no rule book.
+
+## 8. Checking it ([check.py](../model/check.py))
+
+The loss does not say whether a match makes sense. So we let the model invent 190 matches and check each one by rules: do
+the goals add up, do the minutes run in order, did the scorer play?
+
+## How it learned to keep score
+
+The first versions wrote nice matches, but the score added up in only 1 of 4 or fewer. The model could count. It could
+not tell which team had just scored. Three changes together fixed it:
+
+1. **Order.** The score comes first, with the scoring side in brackets, as live tickers do. A GPT writes from left to
+   right and cannot plan ahead, so the easy choice has to come first.
+2. **Practice matches.** They stop it from memorising.
+3. **One word table** for reading and writing, as in GPT-2. Before, it had to learn every word twice.
+
+More careful picking when writing (temperature 0.65 instead of 0.8) then took it from 83% to 89%. The price is slightly
+fewer goals than in real football: 2.6 per match instead of 2.9.
+
+## What it cannot do
+
+It cannot look a player up in the line-up. It mostly remembers who plays for whom, so a player can appear twice or come on
+when already playing. Longer practice, shirt numbers and a bigger word table did not solve it.
