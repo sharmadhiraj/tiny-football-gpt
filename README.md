@@ -77,7 +77,7 @@ This downloads what is missing into `data/raw/` (not in git) and writes `matches
 | `model/practice.py` | practice matches with random names |
 | `model/gpt.py` | the GPT |
 | `model/train.py`, `generate.py`, `check.py` | train it, use it, check it |
-| `web/` | the demo: `gpt.js` is the GPT, `app.js` the page |
+| `web/` | the demo: `gpt.js` is the GPT, `worker.js` runs it in the background, `app.js` is the page |
 | `tests/` | `.venv/bin/python -m unittest` |
 
 MIT licence for the code. Inspired by [Build a Tiny GPT from Scratch](https://outcomeschool.substack.com/p/build-a-tiny-gpt-from-scratch-in). Match

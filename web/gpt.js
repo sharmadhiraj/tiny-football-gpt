@@ -15,7 +15,8 @@ export function unpack(buffer, tensors) {
     }
     const steps = new Int8Array(buffer, place, rows * columns);
     place += Math.ceil((rows * columns) / 4) * 4;
-    weights[name] = Float32Array.from(steps, (step, i) => step * sizes[Math.floor(i / columns)]);
+    weights[name] = new Float32Array(steps);
+    for (let i = 0; i < steps.length; i++) weights[name][i] *= sizes[Math.floor(i / columns)];
   }
   return weights;
 }

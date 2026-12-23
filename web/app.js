@@ -1,4 +1,3 @@
-import { TinyFootballGPT } from "./gpt.js";
 import { scoreAddsUp } from "./score.js";
 
 const STAGES = {
@@ -8,12 +7,11 @@ const STAGES = {
   1000: "Under 2 minutes of training. It knows the squads. The score adds up in about 1 match in 3.",
   5000: "9 minutes of training. The score adds up in about 8 matches in 10. Players can still appear twice.",
 };
-const PAUSE = 30; // milliseconds between words, so you can read along
 
 const $ = (id) => document.getElementById(id);
 const about = await fetch("model/about.json").then((answer) => answer.json());
-const models = {};
-let run = 0;
+const worker = new Worker("worker.js", { type: "module" });
+let run = 0, match, row, rows;
 
 function make(parent, tag, text = "", className = "") {
   const element = parent.appendChild(document.createElement(tag));
@@ -48,15 +46,6 @@ function showStages() {
 
 const stage = () => document.querySelector("[name=stage]:checked").value;
 
-function load(steps) {
-  models[steps] ??= fetch(`model/${steps}.bin`).then(async (answer) => {
-    if (!answer.ok) throw new Error(answer.status);
-    return new TinyFootballGPT(about, await answer.arrayBuffer());
-  });
-  models[steps].catch(() => delete models[steps]);
-  return models[steps];
-}
-
 // One line of the match. Minutes get their own column.
 class Row {
   constructor(isTeam) {
@@ -85,41 +74,43 @@ function showScore(line) {
   return line.match(/^(HT|FT|\d+(?:\+\d+)?')/)?.[1];
 }
 
-async function writeMatch() {
-  const mine = ++run;
+function writeMatch() {
   const home = $("home").value, away = $("away").value;
-  const start = `Premier League ${$("season").value} | ${home} v ${away}\n`;
+  match = `Premier League ${$("season").value} | ${home} v ${away}\n`;
+  [row, rows] = [null, 0];
   $("learned").textContent = STAGES[stage()];
   $("lines").replaceChildren();
   closeOptions();
   [$("home-name").textContent, $("score").textContent, $("away-name").textContent] = [home, "0-0", away];
   $("status").textContent = "Loading the model";
-  let model;
-  try {
-    model = await load(stage());
-  } catch {
-    if (mine === run) $("status").textContent = "The model did not load. Please try again.";
+  worker.postMessage({ run: ++run, steps: stage(), start: match });
+}
+
+function showNext(next) {
+  if (rows === 0) $("status").textContent = "Writing";
+  match += next.word;
+  if (next.word !== "\n") {
+    row ??= new Row(rows++ < 2);
+    row.add(next);
     return;
   }
-  if (mine !== run) return;
-  $("status").textContent = "Writing";
-  let match = start, row = null, count = 0;
-  for (const next of model.write(start)) {
-    match += next.word;
-    if (next.word === "\n") {
-      const moment = row && showScore(row.element.textContent);
-      if (moment) $("status").textContent = moment;
-      row = null;
-      continue;
-    }
-    row ??= new Row(count++ < 2);
-    row.add(next);
-    await new Promise((done) => setTimeout(done, PAUSE));
-    if (mine !== run) return;
-  }
+  const moment = row && showScore(row.element.textContent);
+  if (moment) $("status").textContent = moment;
+  row = null;
+}
+
+function finish() {
   if (row) showScore(row.element.textContent);
   $("status").textContent = scoreAddsUp(match) ? "✓ The score adds up" : "✗ The score does not add up";
 }
+
+worker.onmessage = ({ data }) => {
+  if (data.run !== run) return;
+  if (data.next) showNext(data.next);
+  if (data.done) finish();
+  if (data.failed) worker.onerror();
+};
+worker.onerror = () => $("status").textContent = "The model did not load. Please try again.";
 
 function showOptions(chosen) {
   closeOptions();
@@ -148,6 +139,7 @@ $("season").addEventListener("change", showTeams);
 $("home").addEventListener("change", () => keepApart($("away"), $("home")));
 $("away").addEventListener("change", () => keepApart($("home"), $("away")));
 $("stages").addEventListener("change", writeMatch);
+$("fixture").addEventListener("change", writeMatch);
 $("fixture").addEventListener("submit", (event) => {
   event.preventDefault();
   writeMatch();
