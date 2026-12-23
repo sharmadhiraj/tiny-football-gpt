@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tiny Football GPT: a tiny GPT that writes football matches</title>
+  <meta name="description" content="A tiny GPT, trained from scratch on 1,900 matches, writes a football match in your browser. Tap any word to see what else it considered.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Tiny Football GPT</h1>
+      <p>It read 1,900 Premier League matches. Now it writes its own, one word at a time, in your browser.</p>
+    </header>
+
+    <form id="fixture">
+      <label>Home <select id="home"></select></label>
+      <label>Away <select id="away"></select></label>
+      <label>Season <select id="season"></select></label>
+      <button>Write a match</button>
+    </form>
+
+    <fieldset id="stages">
+      <legend>Training steps</legend>
+      <div></div>
+      <p id="learned"></p>
+    </fieldset>
+
+    <article id="match">
+      <header>
+        <span id="home-name"></span>
+        <strong id="score">0-0</strong>
+        <span id="away-name"></span>
+        <small id="status" role="status"></small>
+      </header>
+      <p id="hint">Tap any word to see what else it considered.</p>
+      <div id="lines"></div>
+    </article>
+
+    <footer>
+      Every match here is invented, not a prediction.
+      <a href="https://github.com/sharmadhiraj/tiny-football-gpt">Code and how it works</a>.
+      Not affiliated with the Premier League or any club.
+    </footer>
+  </main>
+
+  <aside id="options" hidden>
+    <p></p>
+    <button type="button" aria-label="Close">✕</button>
+    <ol></ol>
+  </aside>
+</body>
+</html>

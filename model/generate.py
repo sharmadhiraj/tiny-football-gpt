@@ -1,4 +1,4 @@
-"""Write the highlights of an invented match, for example: python -m model.generate Arsenal Chelsea"""
+"""Write the highlights of an invented match, for example: python -m model.generate Arsenal Spurs"""
 import argparse
 
 import torch
