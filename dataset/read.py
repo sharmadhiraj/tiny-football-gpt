@@ -31,7 +31,7 @@ SAME_MOMENT = {
     "var_goal_cancelled": {"var_goal_cancelled"},
 }
 REPEAT_MINUTES = 3
-SHOT = re.compile(r"(footed shot|header|with an attempt)(?: from (.+?))?(?= is | to | misses| hits|[.,]|$)")
+HEADER = re.compile(r"\) header\b")
 
 
 @dataclass
@@ -45,7 +45,6 @@ class Event:
     player: int | None
     other: int | None = None  # the assister of a goal, or the player going off in a substitution
     header: bool = False
-    place: str | None = None
     score: tuple[int, int] = (0, 0)
 
 
@@ -56,7 +55,9 @@ class Match:
     home: int
     away: int
     teams: dict[int, str]
-    players: dict[int, str]
+    people: dict[int, tuple[str, str]]  # full name and surname
+    lineups: dict[int, list[int]]  # the starting eleven of each team
+    squads: dict[int, list[int]]
     score: tuple[int, int]
     events: list[Event]
     problems: list[str] = field(default_factory=list)
@@ -72,14 +73,11 @@ def _minute(label):
     return int(minute), int(added or 0)
 
 
-def _short_names(people):
-    """Surnames, or the full name when the surname is shared or is not how the player is known."""
-    names = {}
-    for player_id, name in people.items():
-        full, last = name["display"], name.get("last") or ""
-        names[player_id] = last if full.endswith(f" {last}") else full
-    shared = {name for name, count in Counter(names.values()).items() if count > 1}
-    return {i: people[i]["display"] if name in shared else name for i, name in names.items()}
+def _starting_eleven(squad):
+    """Goalkeeper first, then defence, midfield and attack, when the formation is known."""
+    players = [int(person["id"]) for person in squad["lineup"]]
+    formation = [int(p) for line in (squad.get("formation") or {}).get("players") or [] for p in line]
+    return formation if sorted(formation) == sorted(players) else players
 
 
 def _official_events(fixture):
@@ -120,14 +118,13 @@ def _timeline_events(timeline, team_of, unknown):
             continue
         minute, added = _minute(item["time"]["label"])
         player = next((int(p) for p in item.get("playerIds") or []), None)
-        shot = SHOT.search(item.get("text", ""))
-        header, place = (shot[1] == "header", shot[2]) if shot else (False, None)
+        header = bool(HEADER.search(item.get("text", "")))
         if kind in SAME_IN_TIMELINE:
-            details[SAME_IN_TIMELINE[kind], player, minute] = (item["time"]["secs"], header, place)
+            details[SAME_IN_TIMELINE[kind], player, minute] = (item["time"]["secs"], header)
         else:
             extra.append(Event(
                 TIMELINE_ONLY[kind], 1 if minute <= 45 else 2, minute, added, item["time"]["secs"],
-                team_of.get(player), player, header=header, place=place,
+                team_of.get(player), player, header=header,
             ))
     return extra, details
 
@@ -163,11 +160,13 @@ def read_match(path):
     raw = json.loads(gzip.decompress(path.read_bytes()))
     fixture = raw["fixture"]
     home, away = fixture["teams"]
-    people, team_of = {}, {}
+    people, lineups, squads = {}, {}, {}
     for squad in filter(None, fixture.get("teamLists") or []):
-        for person in squad["lineup"] + squad["substitutes"]:
-            people[int(person["id"])] = person["name"]
-            team_of[int(person["id"])] = int(squad["teamId"])
+        everyone = squad["lineup"] + squad["substitutes"]
+        people |= {int(p["id"]): (p["name"]["display"], p["name"].get("last") or "") for p in everyone}
+        lineups[int(squad["teamId"])] = _starting_eleven(squad)
+        squads[int(squad["teamId"])] = [int(p["id"]) for p in everyone]
+    team_of = {player: team for team, players in squads.items() for player in players}
 
     unknown = Counter()
     extra, details = _timeline_events(raw["timeline"], team_of, unknown)
@@ -175,7 +174,7 @@ def read_match(path):
     for event in events:
         found = details.get((event.type, event.player, event.minute))
         if found:
-            event.seconds, event.header, event.place = found
+            event.seconds, event.header = found
     events += _without_repeats(events, extra)
     events.sort(key=lambda e: (e.half, e.minute, e.added, e.seconds))
 
@@ -183,11 +182,11 @@ def read_match(path):
         path.parent.name.replace("-", "/"), int(fixture["kickoff"].get("millis") or 0),
         int(home["team"]["id"]), int(away["team"]["id"]),
         {int(side["team"]["id"]): side["team"].get("shortName") or side["team"]["name"] for side in (home, away)},
-        _short_names(people), (int(home["score"]), int(away["score"])), events, unknown=unknown,
+        people, lineups, squads, (int(home["score"]), int(away["score"])), events, unknown=unknown,
     )
     _number_goals(match)
-    if len(people) < 22:
-        match.problems.append(f"only {len(people)} players in the line-ups")
+    if [len(lineups.get(team, [])) for team in (match.home, match.away)] != [11, 11]:
+        match.problems.append("no full line-ups")
     if not (raw["timeline"] or {}).get("events", {}).get("content"):
         match.problems.append("no timeline")
     if any(event.type == "unknown" for event in events):

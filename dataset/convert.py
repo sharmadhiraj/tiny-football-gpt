@@ -1,7 +1,7 @@
 """Write every downloaded match as highlights into one file, data/matches.txt."""
 import argparse
 import random
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -9,18 +9,41 @@ from dataset.read import GOALS, read_match
 
 DATA = Path(__file__).parent.parent / "data"
 LATE = 85
-PLACES = {"outside the box": " from outside the box", "very close range": " from close range"}
 WORDS = {
-    "opener": ["{p} puts {t} ahead", "{p} opens the scoring for {t}", "{p} gives {t} the lead"],
-    "equaliser": ["{p} equalises for {t}", "{p} brings {t} level", "{p} makes it all square for {t}"],
-    "comeback": ["{p} completes the comeback for {t}", "{p} turns it around for {t}"],
-    "lead_again": ["{p} puts {t} back in front", "{p} restores the lead for {t}"],
-    "second": ["{p} doubles the lead for {t}", "{p} makes it two for {t}"],
-    "more": ["{p} adds another for {t}", "{p} extends the lead for {t}"],
-    "pull_back": ["{p} pulls one back for {t}", "{p} gives {t} hope"],
-    "consolation": ["{p} scores for {t}", "{p} gets one back for {t}"],
-    "late_winner": ["{p} wins it late for {t}", "{p} grabs a late winner for {t}"],
+    "opener": ["take the lead", "go ahead", "open the scoring"],
+    "equaliser": ["equalise", "are level"],
+    "comeback": ["complete the comeback", "turn it around"],
+    "lead_again": ["are back in front", "restore their lead"],
+    "second": ["double their lead", "make it two"],
+    "more": ["add another", "extend their lead"],
+    "pull_back": ["pull one back", "are back in it"],
+    "consolation": ["get one back", "reply"],
+    "late_winner": ["win it late", "snatch a late winner"],
 }
+EVENTS = {
+    "shot_saved": "shot saved", "shot_woodwork": "hit the woodwork", "yellow_card": "yellow card",
+    "second_yellow": "second yellow card", "red_card": "red card", "penalty_saved": "penalty missed",
+    "penalty_missed": "penalty missed", "var_goal_cancelled": "goal ruled out by VAR",
+}
+
+
+def choose_names(matches):
+    """One name per player everywhere: the surname, or the full name when a teammate shares it."""
+    people = {player: name for match in matches for player, name in match.people.items()}
+    surname = {i: last if full.endswith(f" {last}") else full for i, (full, last) in people.items()}
+    sharing = defaultdict(set)
+    for match in matches:
+        for team, players in match.squads.items():
+            for player in players:
+                sharing[match.season, team, surname[player]].add(player)
+    shared = {player for players in sharing.values() if len(players) > 1 for player in players}
+    return {i: people[i][0] if i in shared else name for i, name in surname.items()}
+
+
+def score_line(match, score, scorers=None):
+    """Like a live ticker, the side that just scored gets brackets: Arsenal [2]-1 Chelsea."""
+    home, away = (f"[{n}]" if team == scorers else n for team, n in zip((match.home, match.away), score))
+    return f"{match.teams[match.home]} {home}-{away} {match.teams[match.away]}"
 
 
 def goal_moment(match, event, index):
@@ -41,60 +64,49 @@ def goal_moment(match, event, index):
     return "second" if (now, against) == (2, 0) else "more"
 
 
-def goal_line(match, event, index, pick):
-    scorer, team = match.players[event.player], match.teams[event.team]
-    before = match.events[:index]
+def goal_line(match, names, event, index, pick):
+    """The score comes first and the story follows from it: a GPT writes left to right and cannot plan ahead."""
+    scorer, team = names[event.player], match.teams[event.team]
+    line = f"GOAL! {score_line(match, event.score, event.team)}. {team} "
     if event.type == "own_goal":
-        return f"GOAL! Own goal by {scorer}, {team} benefit"
+        return f"{line}benefit from an own goal by {scorer}"
+    before = match.events[:index]
     if any(e.type == "substitution" and e.player == event.player for e in before):
-        scorer = f"Substitute {scorer}"
-    line = "GOAL! " + pick.choice(WORDS[goal_moment(match, event, index)]).format(p=scorer, t=team)
+        scorer = f"substitute {scorer}"
+    line += f"{pick.choice(WORDS[goal_moment(match, event, index)])} through {scorer}"
     if event.type == "penalty_goal":
         line += " from the penalty spot"
     elif event.header:
         line += " with a header"
     if event.other:
-        line += f", set up by {match.players[event.other]}"
+        line += f", set up by {names[event.other]}"
     scored = sum(e.player == event.player and e.type in ("goal", "penalty_goal") for e in before) + 1
-    return line + ". Hat-trick!" if scored == 3 else line
+    return line + (". Hat-trick!" if scored == 3 else "")
 
 
-def event_line(match, event, index, pick):
+def event_line(match, names, event, index, pick):
     if event.type in GOALS:
-        line = goal_line(match, event, index, pick)
-        return f"{line}{'' if line.endswith('!') else '.'} {event.score[0]}-{event.score[1]}"
+        return goal_line(match, names, event, index, pick)
     if event.player is None:
         return None
-    who = f"{match.players[event.player]} ({match.teams[event.team]})"
-    place = PLACES.get(event.place, "")
-    if event.type == "shot_saved":
-        effort = "header" if event.header else "shot"
-        return pick.choice([f"Save! {who} is denied{place}", f"{who} has a {effort} saved{place}"])
-    return {
-        "yellow_card": f"Yellow card: {who}",
-        "second_yellow": f"RED CARD! Second yellow for {who}",
-        "red_card": f"RED CARD! {who} is sent off",
-        "shot_woodwork": f"So close! {who} hits the woodwork{place}",
-        "penalty_saved": f"Penalty saved! {who} is denied from the spot",
-        "penalty_missed": f"Penalty missed by {who}",
-        "var_goal_cancelled": f"VAR: goal ruled out for {who}",
-    }[event.type]
+    return f"{match.teams[event.team]} {EVENTS[event.type]}: {names[event.player]}"
 
 
-def substitution_line(match, changes):
-    swaps = ", ".join(f"{match.players[e.player]} for {match.players[e.other]}" for e in changes)
+def substitution_line(match, names, changes):
+    swaps = ", ".join(f"{names[e.player]} for {names[e.other]}" for e in changes)
     return f"{match.teams[changes[0].team]} change: {swaps}"
 
 
-def write_match(match):
+def write_match(match, names):
     # Seeded per match, so a refresh never rewords the matches already in the file.
     pick = random.Random(f"{match.kickoff}-{match.home}-{match.away}")
     home, away = match.teams[match.home], match.teams[match.away]
     lines, half, written = [f"Premier League {match.season} | {home} v {away}"], 1, set()
+    lines += [f"{match.teams[t]}: {', '.join(names[p] for p in match.lineups[t])}" for t in (match.home, match.away)]
     half_time = next((e.score for e in reversed(match.events) if e.half == 1), (0, 0))
     for index, event in enumerate(match.events):
         if event.half == 2 and half == 1:
-            lines.append(f"HT {half_time[0]}-{half_time[1]}")
+            lines.append(f"HT {score_line(match, half_time)}")
             half = 2
         if event.type == "substitution":
             moment = (event.team, event.half, event.minute, event.added)
@@ -105,23 +117,16 @@ def write_match(match):
                 e for e in match.events
                 if e.type == "substitution" and (e.team, e.half, e.minute, e.added) == moment and e.player and e.other
             ]
-            text = substitution_line(match, changes) if changes else None
+            text = substitution_line(match, names, changes) if changes else None
         else:
-            text = event_line(match, event, index, pick)
+            text = event_line(match, names, event, index, pick)
         if text:
             minute = f"{event.minute}+{event.added}" if event.added else event.minute
             lines.append(f"{minute}' {text}")
     if half == 1:
-        lines.append(f"HT {half_time[0]}-{half_time[1]}")
-    lines.append(f"FT {home} {match.score[0]}-{match.score[1]} {away}")
+        lines.append(f"HT {score_line(match, half_time)}")
+    lines.append(f"FT {score_line(match, match.score)}")
     return "\n".join(lines) + "\n"
-
-
-def convert(path):
-    match = read_match(path)
-    name = f"{match.season} {match.teams[match.home]} v {match.teams[match.away]}"
-    text = None if match.problems else write_match(match)
-    return match.season, match.kickoff, match.home, text, [f"{name}: {p}" for p in match.problems], match.unknown
 
 
 def main():
@@ -129,8 +134,10 @@ def main():
     if not paths:
         raise SystemExit("No matches yet, run: python3 -m dataset")
     with ProcessPoolExecutor() as pool:
-        results = sorted(pool.map(convert, paths, chunksize=20), key=lambda r: r[:3])
-    texts = [r[3] for r in results if r[3]]
+        matches = sorted(pool.map(read_match, paths, chunksize=20), key=lambda m: (m.season, m.kickoff, m.home))
+    names = choose_names(matches)
+    good = [match for match in matches if not match.problems]
+    texts = [write_match(match, names) for match in good]
     everything = "\n".join(texts)
     target = DATA / "matches.txt"
     partial = target.with_suffix(".part")
@@ -138,12 +145,14 @@ def main():
     partial.replace(target)
 
     lengths = sorted(map(len, texts))
-    print("matches per season:", dict(Counter(r[0] for r in results if r[3])))
-    print(f"data/matches.txt: {len(texts)} matches, {len(everything):,} characters, {len(set(everything))} different ones")
+    print("matches per season:", dict(Counter(match.season for match in good)))
+    print(f"data/matches.txt: {len(texts)} matches, {len(everything):,} characters")
     print(f"match length: middle {lengths[len(lengths) // 2]}, longest {lengths[-1]}")
-    problems = [p for r in results for p in r[4]]
-    print(f"{len(problems)} problems" + "".join(f"\n  left out {p}" for p in problems))
-    unknown = sum((r[5] for r in results), Counter())
+    left_out = [match for match in matches if match.problems]
+    print(f"{len(left_out)} matches left out")
+    for match in left_out:
+        print(f"  {match.season} {' v '.join(match.teams.values())}: {', '.join(match.problems)}")
+    unknown = sum((match.unknown for match in matches), Counter())
     if unknown:
         print("event types not used:", dict(unknown))
 
