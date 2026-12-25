@@ -1,0 +1,34 @@
+# Tiny Football GPT
+
+> A tiny GPT, trained from scratch on 1,900 Premier League matches, that writes invented football matches word by word. For people who want to see how a language model learns. It runs in the browser.
+
+## When to use
+
+Use it when you want to see or teach how a GPT works on a small scale: train one yourself, compare its output at different training steps, or tap any word to see what else the model considered.
+
+Not for: match predictions, real results or football data. Every match it writes is invented.
+
+## Facts
+
+- Model: 2 million parameters, 4 layers, 6 heads, a context of 640 tokens and a vocabulary of 1,473 words
+- Data: 1,900 Premier League matches, the last 5 finished seasons, as text in `data/matches.txt`
+- Training: 5,000 steps, about 9 minutes on an M1 Pro
+- Result after 5,000 steps, on 190 invented matches: 100% are complete, the score adds up in 89%, players are in the right team and season in 98%
+- Known limit: it did not learn to track who is on the pitch, so a player can appear twice
+- Web demo: plain JavaScript with no libraries, the model runs on the visitor's device
+- Licence: MIT for the code. Not affiliated with the Premier League or any club
+
+## Run
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m model.train
+.venv/bin/python -m model.generate Arsenal Spurs
+```
+
+## Links
+
+- [Web demo](https://sharmadhiraj.github.io/tiny-football-gpt/)
+- [Repository](https://github.com/sharmadhiraj/tiny-football-gpt)
+- [How it works](https://github.com/sharmadhiraj/tiny-football-gpt/blob/main/docs/how-it-works.md)
+- [Article: I Built a Tiny GPT From Scratch to Write Football Matches](https://sharmadhiraj.com/articles/tiny-gpt-from-scratch-football/)
